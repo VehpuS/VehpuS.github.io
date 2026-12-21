@@ -476,21 +476,25 @@ export function webmcpScript(listed) {
         ...(entry.summary ? { summary: entry.summary } : {}),
         agent_files: Object.fromEntries(agentLinks(entry).map(([label, href]) => [label, href])),
     }));
-    const tool = {
-        name: "list_projects",
-        description:
-            "Lists the projects published on vehpus.github.io, each with its page and the files it offers AI agents (llms.txt, agents.md, an Agent Skill, its catalog). Use to find a project or where to start using one.",
-        inputSchema: { type: "object", properties: {} },
-        annotations: { readOnlyHint: true },
-    };
-    const data = JSON.stringify({ tool, projects }).replace(/</g, "\\u003c");
+    const description =
+        "Lists the projects published on vehpus.github.io, each with its page and the files it offers AI agents (llms.txt, agents.md, an Agent Skill, its catalog). Use to find a project or where to start using one.";
+    const data = JSON.stringify(projects).replace(/</g, "\\u003c");
+    // The tool is written out as an object literal in the registerTool call, so a reader of the page's code (ora's
+    // audit) can see its definition without running it.
     return `
-            const { tool, projects } = ${data};
-            const modelContext = document.modelContext ?? navigator.modelContext;
-            if (modelContext?.registerTool) {
-                Promise.resolve()
-                    .then(() => modelContext.registerTool({ ...tool, execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ projects }) }] }) }))
-                    .catch((error) => console.warn("list_projects was not registered", error));
+            const projects = ${data};
+            try {
+                Promise.resolve(
+                    (document.modelContext ?? navigator.modelContext)?.registerTool({
+                        name: "list_projects",
+                        description: ${JSON.stringify(description)},
+                        inputSchema: { type: "object", properties: {} },
+                        annotations: { readOnlyHint: true },
+                        execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ projects }) }] }),
+                    })
+                ).catch((error) => console.warn("list_projects was not registered", error));
+            } catch (error) {
+                console.warn("list_projects was not registered", error);
             }
         `;
 }
