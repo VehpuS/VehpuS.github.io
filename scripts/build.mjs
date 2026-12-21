@@ -4,7 +4,7 @@
 //
 //   robots.txt                            every site's block, joined
 //   .well-known/ai-catalog.json, ard.json one nested catalog entry per site (ARD v1.0)
-//   .well-known/agent-skills/index.json   every site's skill entry, with its digest checked
+//   .well-known/agent-skills/index.json   every site's skill entry, with its digest checked (discovery schema 0.2.0)
 //   .well-known/poppy.json                copied from static/
 //
 // Each site serves its pieces at <site>agent-root/: robots.txt, ai-catalog-entry.json and, if it has a skill,
@@ -17,6 +17,9 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** The Agent Skills discovery index version the root index follows (entries carry type, url and digest). */
+const SKILLS_INDEX_SCHEMA = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -162,7 +165,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             "robots.txt": robots,
             ".well-known/ai-catalog.json": catalog,
             ".well-known/ard.json": catalog,
-            ".well-known/agent-skills/index.json": `${JSON.stringify({ skills }, null, 4)}\n`,
+            ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
         },
     };
 }
