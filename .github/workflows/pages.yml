@@ -48,7 +48,7 @@ jobs:
                   mkdir -p .check
                   curl --fail --silent --show-error -o .check/check-discovery.mjs \
                     "https://raw.githubusercontent.com/$(jq -r .repository discovery-check.json)/$commit/$(jq -r .path discovery-check.json)"
-                  (cd .check && npm init -y > /dev/null && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
+                  (cd .check && echo '{"name": "discovery-check", "private": true}' > package.json && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
                   echo "pinned=true" >> "$GITHUB_OUTPUT"
             - name: Check every site's discovery trail through the new root files, before deploying
               if: steps.check.outputs.pinned == 'true'
@@ -92,7 +92,7 @@ jobs:
                   mkdir -p .check
                   curl --fail --silent --show-error -o .check/check-discovery.mjs \
                     "https://raw.githubusercontent.com/$(jq -r .repository discovery-check.json)/$commit/$(jq -r .path discovery-check.json)"
-                  (cd .check && npm init -y > /dev/null && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
+                  (cd .check && echo '{"name": "discovery-check", "private": true}' > package.json && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
                   # GitHub Pages can take a minute to serve a new deployment everywhere.
                   sleep 60
                   for site in $(jq -r '.sites[].url' sites.json); do
