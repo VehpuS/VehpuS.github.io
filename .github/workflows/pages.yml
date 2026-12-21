@@ -36,6 +36,12 @@ jobs:
             - name: Build the root files from the live sites' pieces
               # Fails when a site's block reaches outside its own path, a piece is missing or a skill's digest is stale.
               run: npm run build
+              env:
+                  # The homepage reuses the GitHub profile README, rendered by GitHub's markdown API.
+                  GITHUB_TOKEN: ${{ github.token }}
+            - name: Show the homepage's markdown, for review
+              if: github.event_name == 'pull_request'
+              run: cat _site/index.md
             - name: Fetch the discovery check at its pinned commit
               id: check
               run: |
