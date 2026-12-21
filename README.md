@@ -12,7 +12,7 @@ find every site.
 | `robots.txt` | each site's `agent-root/robots.txt` block, between its `# begin <site>` and `# end <site>` lines |
 | `/.well-known/ai-catalog.json` and `/.well-known/ard.json` | one ARD v1.0 catalog, with a `host` naming VehpuS and the homepage, and with each site's `agent-root/ai-catalog-entry.json` as a nested entry pointing to the site's own catalog |
 | `/.well-known/agent-skills/index.json` | each site's `agent-root/agent-skills-entry.json`, when it has a skill; the build checks its digest (discovery schema 0.2.0) |
-| `/` (`index.html`) and `/index.md` | the host's homepage, built from the same list: each site with its summary, where agents start, and a link to the GitHub profile; WebSite JSON-LD names VehpuS as publisher |
+| `/` (`index.html`) and `/index.md` | the host's homepage: the GitHub profile README ([VehpuS/VehpuS](https://github.com/VehpuS/VehpuS), rendered by GitHub's markdown API at build time, so the two stay in sync; its first heading is the page's H1), then each site with its summary and where agents start; WebSite JSON-LD names the person as publisher. Without the profile the build warns and leaves it out |
 | `/llms.txt` and `/agents.md` | each site's own `llms.txt` (its first heading and summary line name it) and `agents.md`, linked when the site serves them |
 | `/.well-known/poppy.json` | `static/.well-known/poppy.json`: website-only, saying agents may browse every site as signed-out visitors |
 

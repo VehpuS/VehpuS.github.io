@@ -26,6 +26,9 @@ const SKILLS_INDEX_SCHEMA = "https://schemas.agentskills.io/discovery/0.2.0/sche
 const HOST = "https://vehpus.github.io";
 /** Who runs the host, as the root catalogs name it (ARD's optional `host`) and the homepage's JSON-LD publishes it. */
 const OWNER = { name: "VehpuS", profile: "https://github.com/VehpuS", image: "https://github.com/VehpuS.png" };
+/** The GitHub profile README the homepage reuses, so the two stay in sync (the user's ask of Dec 21). */
+export const PROFILE_README = "https://raw.githubusercontent.com/VehpuS/VehpuS/master/README.md";
+const MARKDOWN_API = "https://api.github.com/markdown";
 const HOST_ENTRY = { displayName: OWNER.name, documentationUrl: `${HOST}/` };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -181,6 +184,9 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
     ].join("\n");
     const catalog = `${JSON.stringify({ specVersion: "1.0", host: HOST_ENTRY, entries: catalogEntries }, null, 4)}\n`;
 
+    const profile = await fetchProfile(fetchImpl);
+    if (!profile) notYet.push(`the GitHub profile README (${PROFILE_README}) couldn't be read or rendered; the homepage leaves it out`);
+
     const llmsTxt = [
         "# vehpus.github.io",
         "",
@@ -221,13 +227,40 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             "robots.txt": robots,
             ".well-known/ai-catalog.json": catalog,
             ".well-known/ard.json": catalog,
-            "index.html": homepageHtml(listed),
-            "index.md": homepageMarkdown(listed),
+            "index.html": homepageHtml(listed, profile),
+            "index.md": homepageMarkdown(listed, profile),
             "llms.txt": llmsTxt,
             "agents.md": agentsMd,
             ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
         },
     };
+}
+
+/**
+ * The GitHub profile README, for the homepage: its markdown without HTML comments and without its first heading (the
+ * person's name, which becomes the page's H1), that markdown rendered by GitHub's own renderer, and the name. Undefined
+ * when GitHub doesn't answer, so a build never fails on it.
+ */
+async function fetchProfile(fetchImpl) {
+    try {
+        const response = await fetchImpl(PROFILE_README);
+        if (!response.ok) return undefined;
+        const readme = (await response.text()).replace(/<!--[\s\S]*?-->/g, "").trim();
+        const heading = /^#{1,6} +(.+)$/m.exec(readme);
+        const name = heading?.[1].replace(/^[^\p{L}\p{N}]+/u, "").trim() || undefined;
+        const markdown = `${(heading ? readme.replace(heading[0], "") : readme).trim()}\n`;
+        const headers = { "Content-Type": "application/json", Accept: "application/vnd.github+json" };
+        if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+        const rendered = await fetchImpl(MARKDOWN_API, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ text: markdown, mode: "gfm", context: "VehpuS/VehpuS" }),
+        });
+        if (!rendered.ok) return undefined;
+        return { name, markdown, html: (await rendered.text()).trim() };
+    } catch {
+        return undefined;
+    }
 }
 
 const escapeHtml = (text) =>
@@ -240,7 +273,8 @@ const FOR_AGENTS =
 const DESCRIPTION = "Projects by VehpuS on GitHub Pages, each with its own page and files for AI agents.";
 
 /** The host's homepage (follow-up A.11): the projects, where agents start, and who runs it. */
-export function homepageHtml(listed) {
+export function homepageHtml(listed, profile) {
+    const name = profile?.name ?? OWNER.name;
     const jsonLd = {
         "@context": "https://schema.org",
         "@type": "WebSite",
@@ -248,7 +282,14 @@ export function homepageHtml(listed) {
         url: `${HOST}/`,
         description: DESCRIPTION,
         inLanguage: "en",
-        publisher: { "@type": "Person", name: OWNER.name, url: OWNER.profile, image: OWNER.image, sameAs: [OWNER.profile] },
+        publisher: {
+            "@type": "Person",
+            name,
+            ...(name !== OWNER.name ? { alternateName: OWNER.name } : {}),
+            url: OWNER.profile,
+            image: OWNER.image,
+            sameAs: [OWNER.profile],
+        },
         hasPart: listed.map(({ site, title, summary }) => ({
             "@type": "WebPage",
             name: title,
@@ -290,8 +331,8 @@ export function homepageHtml(listed) {
     </head>
     <body>
         <main>
-            <h1>VehpuS</h1>
-            <p>${escapeHtml(INTRO)}</p>
+            <h1>${escapeHtml(name)}</h1>
+${profile ? `            <section aria-labelledby="about">\n                <h2 id="about">About</h2>\n${profile.html}\n                <p><small>From the <a href="${OWNER.profile}">GitHub profile</a>.</small></p>\n            </section>\n` : ""}            <p>${escapeHtml(INTRO)}</p>
             <h2>Projects</h2>
             <ul>
 ${projects}
@@ -308,10 +349,11 @@ ${projects}
 }
 
 /** The same homepage in markdown, served at /index.md. */
-export function homepageMarkdown(listed) {
+export function homepageMarkdown(listed, profile) {
     return [
-        "# VehpuS",
+        `# ${profile?.name ?? OWNER.name}`,
         "",
+        ...(profile ? ["## About", "", profile.markdown.trim(), ""] : []),
         INTRO,
         "",
         "## Projects",

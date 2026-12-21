@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 
-import { buildRoot, checkRobotsBlock, crawlerWarnings } from "./build.mjs";
+import { PROFILE_README, buildRoot, checkRobotsBlock, crawlerWarnings } from "./build.mjs";
 
 const SITE = { name: "singing-synthesis", url: "https://vehpus.github.io/singing-synthesis/" };
 const SKILL = "---\nname: singing-synthesis\n---\n";
@@ -29,6 +29,8 @@ const fixtures = (overrides = {}) => ({
     [SKILL_URL]: SKILL,
     [`${SITE.url}llms.txt`]: LLMS,
     [`${SITE.url}agents.md`]: "# For agents\n",
+    [PROFILE_README]: "### VehpuS\n\nWrites software and sings.\n",
+    ["https://api.github.com/markdown"]: "<h3>VehpuS</h3>\n<p>Writes software and sings.</p>",
     ...overrides,
 });
 const serve = (files) => async (url) =>
@@ -101,6 +103,42 @@ describe("buildRoot", () => {
         assert.match(files["index.md"], /\[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/\)/);
     });
 
+    it("puts the GitHub profile README on the homepage, rendered by GitHub, and names the person from its heading", async () => {
+        const readme = "### 🦔 Ada Example\n##### Engineer\n\n- Likes music\n\n<!--\nhidden idea\n-->\n";
+        const rendered = "<h5>Engineer</h5>\n<ul><li>Likes music</li></ul>";
+        const requests = [];
+        const files = fixtures({ [PROFILE_README]: readme });
+        const fetchImpl = async (url, init) => {
+            if (url === "https://api.github.com/markdown") {
+                requests.push(JSON.parse(init.body));
+                return new Response(rendered, { status: 200 });
+            }
+            return serve(files)(url);
+        };
+        const { problems, warnings, files: built } = await buildRoot({ sites: [SITE], fetchImpl });
+        assert.deepEqual(problems, []);
+        assert.deepEqual(warnings, []);
+        assert.deepEqual(requests, [{ text: "##### Engineer\n\n- Likes music\n", mode: "gfm", context: "VehpuS/VehpuS" }]);
+        const html = built["index.html"];
+        assert.match(html, /<h1>Ada Example<\/h1>/);
+        assert.match(html, /<section aria-labelledby="about">[\s\S]*<h5>Engineer<\/h5>[\s\S]*<li>Likes music<\/li>/);
+        const jsonLd = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)[1]);
+        assert.equal(jsonLd.publisher.name, "Ada Example");
+        assert.equal(jsonLd.publisher.alternateName, "VehpuS");
+        assert.match(built["index.md"], /^# Ada Example\n/);
+        assert.match(built["index.md"], /##### Engineer\n\n- Likes music/);
+        assert.doesNotMatch(built["index.md"], /hidden idea/);
+    });
+
+    it("builds the homepage without the profile, with a warning, when GitHub doesn't answer", async () => {
+        const without = fixtures();
+        delete without[PROFILE_README];
+        const { problems, warnings, files } = await buildRoot({ sites: [SITE], fetchImpl: serve(without) });
+        assert.deepEqual(problems, []);
+        assert.match(warnings.join("\n"), /profile README/);
+        assert.match(files["index.html"], /<h1>VehpuS<\/h1>/);
+    });
+
     it("escapes a site's title and summary in the homepage", async () => {
         const llms = "# A <b> & C\n\n> Says \"<script>\"\n";
         const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}llms.txt`]: llms })) });
@@ -117,7 +155,9 @@ describe("buildRoot", () => {
     });
 
     it("leaves out, with a warning, a site that serves none of its pieces yet", async () => {
-        const result = await buildRoot({ sites: [SITE], fetchImpl: serve({}) });
+        const profile = fixtures();
+        const onlyProfile = { [PROFILE_README]: profile[PROFILE_README], ["https://api.github.com/markdown"]: profile["https://api.github.com/markdown"] };
+        const result = await buildRoot({ sites: [SITE], fetchImpl: serve(onlyProfile) });
         assert.deepEqual(result.problems, []);
         assert.deepEqual(result.warnings, [`singing-synthesis serves no pieces at ${PARTS} yet; left out`]);
         assert.deepEqual(JSON.parse(result.files[".well-known/ai-catalog.json"]).entries, []);
