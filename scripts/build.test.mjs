@@ -41,7 +41,11 @@ describe("buildRoot", () => {
         assert.deepEqual(warnings, []);
         assert.match(files["robots.txt"], /# begin singing-synthesis\nUser-agent: \*\nAllow: \/singing-synthesis\//);
         const catalog = JSON.parse(files[".well-known/ai-catalog.json"]);
-        assert.deepEqual(catalog, { specVersion: "1.0", entries: [ENTRY] });
+        assert.deepEqual(catalog, {
+            specVersion: "1.0",
+            host: { displayName: "VehpuS", documentationUrl: "https://vehpus.github.io/" },
+            entries: [ENTRY],
+        });
         assert.equal(files[".well-known/ard.json"], files[".well-known/ai-catalog.json"]);
         const index = JSON.parse(files[".well-known/agent-skills/index.json"]);
         assert.equal(index.$schema, "https://schemas.agentskills.io/discovery/0.2.0/schema.json");
@@ -76,6 +80,32 @@ describe("buildRoot", () => {
 
         const result = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}llms.txt`]: "no heading" })) });
         assert.match(result.problems.join("\n"), /llms\.txt should start with a "# " heading/);
+    });
+
+    it("writes a homepage, in HTML and markdown, that lists each site and says where agents start", async () => {
+        const { problems, files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures()) });
+        assert.deepEqual(problems, []);
+        const html = files["index.html"];
+        assert.match(html, /^<!doctype html>\n<html lang="en">/);
+        assert.equal(html.match(/<h1>/g).length, 1);
+        assert.match(html, /<link rel="canonical" href="https:\/\/vehpus\.github\.io\/">/);
+        assert.match(html, /<meta property="og:type" content="website">/);
+        assert.match(html, /<meta property="og:image" content="https:\/\/github\.com\/VehpuS\.png">/);
+        assert.match(html, /<link rel="alternate" type="text\/markdown" href="\/index\.md">/);
+        assert.match(html, /<a href="https:\/\/vehpus\.github\.io\/singing-synthesis\/">MusicXML Singer<\/a>/);
+        const jsonLd = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)[1]);
+        assert.equal(jsonLd["@type"], "WebSite");
+        assert.deepEqual(jsonLd.publisher.sameAs, ["https://github.com/VehpuS"]);
+        assert.ok(html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").length >= 500, "at least 500 characters of text");
+        assert.match(files["index.md"], /^# VehpuS\n/);
+        assert.match(files["index.md"], /\[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/\)/);
+    });
+
+    it("escapes a site's title and summary in the homepage", async () => {
+        const llms = "# A <b> & C\n\n> Says \"<script>\"\n";
+        const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}llms.txt`]: llms })) });
+        assert.match(files["index.html"], /A &lt;b&gt; &amp; C/);
+        assert.doesNotMatch(files["index.html"], /<script>"/);
     });
 
     it("leaves out the skills index entry of a site without a skill", async () => {

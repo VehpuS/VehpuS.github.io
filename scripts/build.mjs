@@ -5,6 +5,7 @@
 //   robots.txt                            every site's block, joined
 //   .well-known/ai-catalog.json, ard.json one nested catalog entry per site (ARD v1.0)
 //   .well-known/agent-skills/index.json   every site's skill entry, with its digest checked (discovery schema 0.2.0)
+//   index.html, index.md                  the host's homepage: each site, where agents start, and who runs it
 //   llms.txt, agents.md                   link each site's own llms.txt and agents.md, when it has them
 //   .well-known/poppy.json                copied from static/
 //
@@ -23,6 +24,9 @@ import { fileURLToPath } from "node:url";
 const SKILLS_INDEX_SCHEMA = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
 const HOST = "https://vehpus.github.io";
+/** Who runs the host, as the root catalogs name it (ARD's optional `host`) and the homepage's JSON-LD publishes it. */
+const OWNER = { name: "VehpuS", profile: "https://github.com/VehpuS", image: "https://github.com/VehpuS.png" };
+const HOST_ENTRY = { displayName: OWNER.name, documentationUrl: `${HOST}/` };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Crawler names in a block, lower case, with `*` for the any-crawler group. */
@@ -175,7 +179,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
         "",
         ...blocks.map(([, block]) => `${block}\n`),
     ].join("\n");
-    const catalog = `${JSON.stringify({ specVersion: "1.0", entries: catalogEntries }, null, 4)}\n`;
+    const catalog = `${JSON.stringify({ specVersion: "1.0", host: HOST_ENTRY, entries: catalogEntries }, null, 4)}\n`;
 
     const llmsTxt = [
         "# vehpus.github.io",
@@ -217,11 +221,110 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             "robots.txt": robots,
             ".well-known/ai-catalog.json": catalog,
             ".well-known/ard.json": catalog,
+            "index.html": homepageHtml(listed),
+            "index.md": homepageMarkdown(listed),
             "llms.txt": llmsTxt,
             "agents.md": agentsMd,
             ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
         },
     };
+}
+
+const escapeHtml = (text) =>
+    String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const INTRO =
+    "Projects by VehpuS, published on GitHub Pages. Each one lives under its own path on vehpus.github.io, with its own page, its source code on GitHub and plain-text files that describe it for AI agents.";
+const FOR_AGENTS =
+    "Every project here can be read without running JavaScript. The host's llms.txt links each project's own llms.txt, agents.md says where each project explains how an agent can use it, and the catalogs at /.well-known/ai-catalog.json and /.well-known/ard.json list every project's resources, including any Agent Skills, which are also indexed at /.well-known/agent-skills/index.json. AI search crawlers and agents acting for a person are welcome; robots.txt keeps each project's rules to its own path.";
+const DESCRIPTION = "Projects by VehpuS on GitHub Pages, each with its own page and files for AI agents.";
+
+/** The host's homepage (follow-up A.11): the projects, where agents start, and who runs it. */
+export function homepageHtml(listed) {
+    const jsonLd = {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        name: "vehpus.github.io",
+        url: `${HOST}/`,
+        description: DESCRIPTION,
+        inLanguage: "en",
+        publisher: { "@type": "Person", name: OWNER.name, url: OWNER.profile, image: OWNER.image, sameAs: [OWNER.profile] },
+        hasPart: listed.map(({ site, title, summary }) => ({
+            "@type": "WebPage",
+            name: title,
+            url: site.url,
+            ...(summary ? { description: summary } : {}),
+        })),
+    };
+    const projects = listed
+        .map(({ site, title, summary, llms, agents }) => {
+            const extras = [llms && `<a href="${site.url}llms.txt">llms.txt</a>`, agents && `<a href="${site.url}agents.md">for agents</a>`]
+                .filter(Boolean)
+                .join(" · ");
+            return `            <li><a href="${site.url}">${escapeHtml(title)}</a>${summary ? `: ${escapeHtml(summary)}` : ""}${extras ? ` <small>(${extras})</small>` : ""}</li>`;
+        })
+        .join("\n");
+    return `<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>VehpuS: projects on GitHub Pages</title>
+        <meta name="description" content="${escapeHtml(DESCRIPTION)}">
+        <link rel="canonical" href="${HOST}/">
+        <link rel="alternate" type="text/markdown" href="/index.md">
+        <link rel="ai-catalog" href="/.well-known/ai-catalog.json">
+        <link rel="ard" href="/.well-known/ard.json">
+        <meta property="og:type" content="website">
+        <meta property="og:title" content="VehpuS: projects on GitHub Pages">
+        <meta property="og:description" content="${escapeHtml(DESCRIPTION)}">
+        <meta property="og:url" content="${HOST}/">
+        <meta property="og:image" content="${OWNER.image}">
+        <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>
+        <style>
+            :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.6; }
+            body { max-width: 40rem; margin: 0 auto; padding: max(1.5rem, env(safe-area-inset-top)) 1.25rem 3rem; }
+            a { color: LinkText; }
+            li { margin-block: 0.5rem; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>VehpuS</h1>
+            <p>${escapeHtml(INTRO)}</p>
+            <h2>Projects</h2>
+            <ul>
+${projects}
+            </ul>
+            <h2>For AI agents</h2>
+            <p>${escapeHtml(FOR_AGENTS)} Start from <a href="/llms.txt">llms.txt</a> or <a href="/agents.md">agents.md</a>.</p>
+        </main>
+        <footer>
+            <p>More on <a href="${OWNER.profile}">GitHub</a>.</p>
+        </footer>
+    </body>
+</html>
+`;
+}
+
+/** The same homepage in markdown, served at /index.md. */
+export function homepageMarkdown(listed) {
+    return [
+        "# VehpuS",
+        "",
+        INTRO,
+        "",
+        "## Projects",
+        "",
+        ...listed.map(({ site, title, summary }) => `- [${title}](${site.url})${summary ? `: ${summary}` : ""}`),
+        "",
+        "## For AI agents",
+        "",
+        `${FOR_AGENTS} Start from [llms.txt](${HOST}/llms.txt) or [agents.md](${HOST}/agents.md).`,
+        "",
+        `More on [GitHub](${OWNER.profile}).`,
+        "",
+    ].join("\n");
 }
 
 /** A fetch that fetches `https://vehpus.github.io/…` from `origin` instead. */
