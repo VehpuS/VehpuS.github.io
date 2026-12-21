@@ -80,6 +80,7 @@ const sha256 = (text) => `sha256:${createHash("sha256").update(text).digest("hex
 /** Builds the root files. `fetchImpl` fetches a site's pieces (tests pass one that serves fixtures). */
 export async function buildRoot({ sites, fetchImpl = fetch }) {
     const problems = [];
+    const notYet = [];
     const blocks = [];
     const catalogEntries = [];
     const skills = [];
@@ -106,6 +107,15 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
 
     for (const site of sites) {
         const parts = new URL("agent-root/", site.url).toString();
+        // A site that serves none of its pieces yet (not deployed since it started publishing them) is left out with a
+        // warning, so it doesn't hold back the other sites; one that serves some of them is a problem.
+        const served = await Promise.all(
+            ["robots.txt", "ai-catalog-entry.json"].map(async (file) => (await fetchImpl(`${parts}${file}`)).status !== 404)
+        );
+        if (!served.includes(true)) {
+            notYet.push(`${site.name} serves no pieces at ${parts} yet; left out`);
+            continue;
+        }
         const block = await get(`${parts}robots.txt`);
         if (block !== undefined) {
             problems.push(...checkRobotsBlock(site, block));
@@ -147,7 +157,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
 
     return {
         problems,
-        warnings: crawlerWarnings(blocks),
+        warnings: [...notYet, ...crawlerWarnings(blocks)],
         files: {
             "robots.txt": robots,
             ".well-known/ai-catalog.json": catalog,

@@ -51,6 +51,13 @@ describe("buildRoot", () => {
         assert.deepEqual(JSON.parse(result.files[".well-known/agent-skills/index.json"]).skills, []);
     });
 
+    it("leaves out, with a warning, a site that serves none of its pieces yet", async () => {
+        const result = await buildRoot({ sites: [SITE], fetchImpl: serve({}) });
+        assert.deepEqual(result.problems, []);
+        assert.deepEqual(result.warnings, [`singing-synthesis serves no pieces at ${PARTS} yet; left out`]);
+        assert.deepEqual(JSON.parse(result.files[".well-known/ai-catalog.json"]).entries, []);
+    });
+
     it("stops on a missing piece, a skill whose digest doesn't match, or an entry outside the site", async () => {
         const missing = fixtures();
         delete missing[`${PARTS}robots.txt`];
