@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { describe, it } from "node:test";
+
+import { buildRoot, checkRobotsBlock, crawlerWarnings } from "./build.mjs";
+
+const SITE = { name: "singing-synthesis", url: "https://vehpus.github.io/singing-synthesis/" };
+const SKILL = "---\nname: singing-synthesis\n---\n";
+const PARTS = "https://vehpus.github.io/singing-synthesis/agent-root/";
+const BLOCK = `# begin singing-synthesis
+User-agent: *
+Allow: /singing-synthesis/
+Sitemap: https://vehpus.github.io/singing-synthesis/sitemap.xml
+# end singing-synthesis
+`;
+const ENTRY = {
+    identifier: "urn:air:vehpus.github.io:singing-synthesis:catalog",
+    type: "application/ai-catalog+json",
+    url: "https://vehpus.github.io/singing-synthesis/ai-catalog.json",
+};
+const SKILL_URL = "https://vehpus.github.io/singing-synthesis/skills/singing-synthesis/1.0.0/SKILL.md";
+const digest = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+const fixtures = (overrides = {}) => ({
+    [`${PARTS}robots.txt`]: BLOCK,
+    [`${PARTS}ai-catalog-entry.json`]: JSON.stringify(ENTRY),
+    [`${PARTS}agent-skills-entry.json`]: JSON.stringify({ name: "singing-synthesis", type: "skill-md", url: SKILL_URL, digest: digest(SKILL) }),
+    [SKILL_URL]: SKILL,
+    ...overrides,
+});
+const serve = (files) => async (url) =>
+    files[url] === undefined ? new Response("not found", { status: 404 }) : new Response(files[url], { status: 200 });
+
+describe("buildRoot", () => {
+    it("joins a site's pieces into the root files", async () => {
+        const { problems, warnings, files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures()) });
+        assert.deepEqual(problems, []);
+        assert.deepEqual(warnings, []);
+        assert.match(files["robots.txt"], /# begin singing-synthesis\nUser-agent: \*\nAllow: \/singing-synthesis\//);
+        const catalog = JSON.parse(files[".well-known/ai-catalog.json"]);
+        assert.deepEqual(catalog, { specVersion: "1.0", entries: [ENTRY] });
+        assert.equal(files[".well-known/ard.json"], files[".well-known/ai-catalog.json"]);
+        assert.equal(JSON.parse(files[".well-known/agent-skills/index.json"]).skills[0].url, SKILL_URL);
+    });
+
+    it("leaves out the skills index entry of a site without a skill", async () => {
+        const files = fixtures();
+        delete files[`${PARTS}agent-skills-entry.json`];
+        const result = await buildRoot({ sites: [SITE], fetchImpl: serve(files) });
+        assert.deepEqual(result.problems, []);
+        assert.deepEqual(JSON.parse(result.files[".well-known/agent-skills/index.json"]).skills, []);
+    });
+
+    it("leaves out, with a warning, a site that serves none of its pieces yet", async () => {
+        const result = await buildRoot({ sites: [SITE], fetchImpl: serve({}) });
+        assert.deepEqual(result.problems, []);
+        assert.deepEqual(result.warnings, [`singing-synthesis serves no pieces at ${PARTS} yet; left out`]);
+        assert.deepEqual(JSON.parse(result.files[".well-known/ai-catalog.json"]).entries, []);
+    });
+
+    it("stops on a missing piece, a skill whose digest doesn't match, or an entry outside the site", async () => {
+        const missing = fixtures();
+        delete missing[`${PARTS}robots.txt`];
+        assert.match((await buildRoot({ sites: [SITE], fetchImpl: serve(missing) })).problems[0], /robots\.txt: expected status 200, got 404/);
+
+        const changed = fixtures({ [SKILL_URL]: `${SKILL}changed\n` });
+        assert.match((await buildRoot({ sites: [SITE], fetchImpl: serve(changed) })).problems[0], /digest .* doesn't match/);
+
+        const outside = fixtures({ [`${PARTS}ai-catalog-entry.json`]: JSON.stringify({ ...ENTRY, url: "https://example.com/x.json" }) });
+        assert.match((await buildRoot({ sites: [SITE], fetchImpl: serve(outside) })).problems[0], /should point under/);
+    });
+});
+
+describe("checkRobotsBlock", () => {
+    it("accepts rules under the site's path", () => {
+        assert.deepEqual(checkRobotsBlock(SITE, BLOCK), []);
+    });
+
+    it("refuses rules, sitemaps and host-wide lines outside the site's path, and a missing begin or end line", () => {
+        const block = `# begin singing-synthesis
+User-agent: *
+Disallow: /
+Disallow:
+Crawl-delay: 10
+Sitemap: https://vehpus.github.io/other/sitemap.xml
+`;
+        const problems = checkRobotsBlock(SITE, block);
+        assert.equal(problems.length, 5);
+        assert.match(problems.join("\n"), /should end with "# end singing-synthesis"/);
+        assert.match(problems.join("\n"), /"Disallow: \/" is outside \/singing-synthesis\//);
+        assert.match(problems.join("\n"), /empty Disallow allows the whole host/);
+        assert.match(problems.join("\n"), /Crawl-delay: 10" applies to the whole host/);
+        assert.match(problems.join("\n"), /sitemap .* is outside/);
+    });
+});
+
+describe("crawlerWarnings", () => {
+    it("warns when one site names a crawler that another covers only through *", () => {
+        const a = "# begin a\nUser-agent: GPTBot\nDisallow: /a/\n# end a";
+        const b = "# begin b\nUser-agent: *\nDisallow: /b/private/\n# end b";
+        assert.deepEqual(crawlerWarnings([["a", a], ["b", b]]), [
+            "a names gptbot, so gptbot ignores b's rules for every crawler; b may want a gptbot group too",
+        ]);
+        assert.deepEqual(crawlerWarnings([["b", b]]), []);
+    });
+});
