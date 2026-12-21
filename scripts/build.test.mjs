@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 
-import { PROFILE_README, buildRoot, checkRobotsBlock, crawlerWarnings } from "./build.mjs";
+import { PROFILE_README, buildRoot, checkRobotsBlock, crawlerWarnings, tidyProfile } from "./build.mjs";
 
 const SITE = { name: "singing-synthesis", url: "https://vehpus.github.io/singing-synthesis/" };
 const SKILL = "---\nname: singing-synthesis\n---\n";
@@ -96,8 +96,19 @@ describe("buildRoot", () => {
         assert.match(html, /<link rel="alternate" type="text\/markdown" href="\/index\.md">/);
         assert.match(html, /<a href="https:\/\/vehpus\.github\.io\/singing-synthesis\/">MusicXML Singer<\/a>/);
         const jsonLd = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)[1]);
-        assert.equal(jsonLd["@type"], "WebSite");
-        assert.deepEqual(jsonLd.publisher.sameAs, ["https://github.com/VehpuS"]);
+        const [website, person] = jsonLd["@graph"];
+        assert.equal(website["@type"], "WebSite");
+        assert.deepEqual(website.publisher, { "@id": person["@id"] });
+        assert.deepEqual(website.offers, {
+            "@type": "Offer",
+            price: "0",
+            priceCurrency: "USD",
+            url: "https://vehpus.github.io/pricing",
+            description: "Every project on vehpus.github.io is free to use, with no account, no payment and no paid tier.",
+        });
+        assert.equal(person["@type"], "Person");
+        assert.ok(person.description);
+        assert.equal(person.sameAs[0], "https://github.com/VehpuS");
         assert.ok(html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").length >= 500, "at least 500 characters of text");
         assert.match(files["index.md"], /^# VehpuS\n/);
         assert.match(files["index.md"], /\[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/\)/);
@@ -118,15 +129,17 @@ describe("buildRoot", () => {
         const { problems, warnings, files: built } = await buildRoot({ sites: [SITE], fetchImpl });
         assert.deepEqual(problems, []);
         assert.deepEqual(warnings, []);
-        assert.deepEqual(requests, [{ text: "##### Engineer\n\n- Likes music\n", mode: "gfm", context: "VehpuS/VehpuS" }]);
+        assert.deepEqual(requests, [{ text: "**Engineer**\n\n- Likes music\n", mode: "gfm", context: "VehpuS/VehpuS" }]);
         const html = built["index.html"];
         assert.match(html, /<h1>Ada Example<\/h1>/);
         assert.match(html, /<section aria-labelledby="about">[\s\S]*<h5>Engineer<\/h5>[\s\S]*<li>Likes music<\/li>/);
         const jsonLd = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)[1]);
-        assert.equal(jsonLd.publisher.name, "Ada Example");
-        assert.equal(jsonLd.publisher.alternateName, "VehpuS");
+        const person = jsonLd["@graph"][1];
+        assert.equal(person.name, "Ada Example");
+        assert.equal(person.alternateName, "VehpuS");
+        assert.equal(person.description, "Engineer");
         assert.match(built["index.md"], /^# Ada Example\n/);
-        assert.match(built["index.md"], /##### Engineer\n\n- Likes music/);
+        assert.match(built["index.md"], /\*\*Engineer\*\*\n\n- Likes music/);
         assert.doesNotMatch(built["index.md"], /hidden idea/);
         // The README introduces the projects to people, so the page lists only what each site offers agents.
         assert.doesNotMatch(html, /<h2[^>]*>Projects<\/h2>/);
@@ -216,5 +229,63 @@ describe("crawlerWarnings", () => {
             "a names gptbot, so gptbot ignores b's rules for every crawler; b may want a gptbot group too",
         ]);
         assert.deepEqual(crawlerWarnings([["b", b]]), []);
+    });
+    it("fits the README's headings under the About heading: the tagline is bold, the rest start at three and never skip", () => {
+        const { markdown, tagline } = tidyProfile(
+            "##### Engineer @ [Acme](https://acme.example)\nhi\n\n#### Side projects\n\n###### Deep\n\n```\n# not a heading\n```\n"
+        );
+        assert.equal(tagline, "Engineer @ Acme");
+        assert.equal(
+            markdown,
+            "**Engineer @ [Acme](https://acme.example)**\nhi\n\n### Side projects\n\n#### Deep\n\n```\n# not a heading\n```\n"
+        );
+    });
+
+    it("links the person to the LinkedIn profile the README names", async () => {
+        const readme = "### Ada\n[LinkedIn](https://www.linkedin.com/in/ada-example) and again https://www.linkedin.com/in/ada-example\n";
+        const fetchImpl = async (url) =>
+            url === "https://api.github.com/markdown" ? new Response("<p>x</p>") : serve(fixtures({ [PROFILE_README]: readme }))(url);
+        const { files } = await buildRoot({ sites: [SITE], fetchImpl });
+        const person = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(files["index.html"])[1])["@graph"][1];
+        assert.deepEqual(person.sameAs, ["https://github.com/VehpuS", "https://www.linkedin.com/in/ada-example"]);
+        assert.match(files["contact.md"], /\[linkedin\.com\/in\/ada-example\]\(https:\/\/www\.linkedin\.com\/in\/ada-example\)/);
+    });
+
+    it("writes contact, privacy and pricing pages, each with at least 500 characters of text, linked from the homepage", async () => {
+        const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures()) });
+        for (const page of ["contact", "privacy", "pricing"]) {
+            const html = files[`${page}.html`];
+            assert.ok(html, page);
+            assert.equal(html.match(/<h1>/g).length, 1, page);
+            assert.ok(html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").length >= 500, `${page}: at least 500 characters`);
+            assert.match(files[`${page}.md`], /^# /);
+            assert.match(files["index.html"], new RegExp(`<a href="/${page}">`));
+        }
+        assert.match(files["pricing.md"], /free/);
+        assert.match(files["llms.txt"], /\[Pricing\]\(https:\/\/vehpus\.github\.io\/pricing\.md\)/);
+    });
+
+    it("serves each site's about.md at /<site>.md", async () => {
+        const about = "# About MusicXML Singer\n\nSings scores.\n";
+        const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}about.md`]: about })) });
+        assert.equal(files["singing-synthesis.md"], about);
+    });
+
+    it("offers browser agents one read-only WebMCP tool on the homepage that lists the projects", async () => {
+        const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures()) });
+        const script = /<script type="module">([\s\S]*?)<\/script>/.exec(files["index.html"])[1];
+        const registered = [];
+        const document = { modelContext: { registerTool: (tool) => registered.push(tool) } };
+        await new Function("document", "navigator", "console", `return (async () => {${script}})()`)(document, {}, console);
+        await new Promise((done) => setTimeout(done, 0));
+        assert.equal(registered.length, 1);
+        assert.equal(registered[0].name, "list_projects");
+        assert.deepEqual(registered[0].annotations, { readOnlyHint: true });
+        const result = await registered[0].execute({});
+        const { projects } = JSON.parse(result.content[0].text);
+        assert.equal(projects[0].url, "https://vehpus.github.io/singing-synthesis/");
+        assert.equal(projects[0].agent_files["llms.txt"], "https://vehpus.github.io/singing-synthesis/llms.txt");
+        // Nothing registers, and nothing throws, in a browser without WebMCP.
+        await new Function("document", "navigator", "console", `return (async () => {${script}})()`)({}, {}, console);
     });
 });

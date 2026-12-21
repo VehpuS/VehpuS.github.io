@@ -7,6 +7,8 @@
 //   .well-known/agent-skills/index.json   every site's skill entry, with its digest checked (discovery schema 0.2.0)
 //   index.html, index.md                  the host's homepage: each site, where agents start, and who runs it
 //   llms.txt, agents.md                   link each site's own llms.txt and agents.md, when it has them
+//   contact, privacy, pricing (.html, .md) the host's own short pages
+//   <site>.md                             each site's about.md (or llms.txt), at the address agents guess
 //   .well-known/poppy.json                copied from static/
 //
 // Each site serves its pieces at <site>agent-root/: robots.txt, ai-catalog-entry.json and, if it has a skill,
@@ -173,7 +175,19 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             }
         }
         const agents = (await fetchImpl(`${site.url}agents.md`)).ok;
-        listed.push({ site, title, summary, llms: llms !== undefined, agents, catalog: entry?.url, skill: skill?.url });
+        // The site's page in markdown (its about.md, else its llms.txt), served at /<site>.md too, where agents that
+        // add ".md" to the site's address look for it.
+        const about = await get(`${site.url}about.md`, true);
+        listed.push({
+            site,
+            title,
+            summary,
+            llms: llms !== undefined,
+            agents,
+            catalog: entry?.url,
+            skill: skill?.url,
+            markdown: about ?? llms,
+        });
     }
 
     const robots = [
@@ -206,6 +220,12 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
         `- [Agent Skills index](${HOST}/.well-known/agent-skills/index.json): the skills the sites publish, with digests.`,
         `- [For agents](${HOST}/agents.md): where each site explains how an agent can use it.`,
         "",
+        "## This host",
+        "",
+        `- [Pricing](${HOST}/pricing.md): every project here is free, with no account or API key.`,
+        `- [Privacy](${HOST}/privacy.md): the host's pages collect nothing.`,
+        `- [Contact](${HOST}/contact.md): GitHub, and each project's issues.`,
+        "",
     ].join("\n");
     const agentsMd = [
         "# For agents on vehpus.github.io",
@@ -229,6 +249,17 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             ".well-known/ard.json": catalog,
             "index.html": homepageHtml(listed, profile),
             "index.md": homepageMarkdown(listed, profile),
+            ...Object.fromEntries(
+                Object.entries(hostPages(listed, profile)).flatMap(([path, page]) => [
+                    [`${path}.html`, pageHtml({ ...page, path })],
+                    [`${path}.md`, `${page.markdown}\n`],
+                ])
+            ),
+            ...Object.fromEntries(
+                listed
+                    .filter(({ markdown }) => markdown)
+                    .map(({ site, markdown }) => [`${new URL(site.url).pathname.replace(/^\/|\/$/g, "")}.md`, markdown])
+            ),
             "llms.txt": llmsTxt,
             "agents.md": agentsMd,
             ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
@@ -248,7 +279,8 @@ async function fetchProfile(fetchImpl) {
         const readme = (await response.text()).replace(/<!--[\s\S]*?-->/g, "").trim();
         const heading = /^#{1,6} +(.+)$/m.exec(readme);
         const name = heading?.[1].replace(/^[^\p{L}\p{N}]+/u, "").trim() || undefined;
-        const markdown = `${(heading ? readme.replace(heading[0], "") : readme).trim()}\n`;
+        const { markdown, tagline } = tidyProfile(heading ? readme.replace(heading[0], "") : readme);
+        const sameAs = [...new Set(readme.match(/https:\/\/(?:www\.)?linkedin\.com\/in\/[A-Za-z0-9_-]+\/?/g) ?? [])];
         const headers = { "Content-Type": "application/json", Accept: "application/vnd.github+json" };
         if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
         const rendered = await fetchImpl(MARKDOWN_API, {
@@ -257,10 +289,36 @@ async function fetchProfile(fetchImpl) {
             body: JSON.stringify({ text: markdown, mode: "gfm", context: "VehpuS/VehpuS" }),
         });
         if (!rendered.ok) return undefined;
-        return { name, markdown, html: (await rendered.text()).trim() };
+        return { name, tagline, sameAs, markdown, html: (await rendered.text()).trim() };
     } catch {
         return undefined;
     }
+}
+
+/** Markdown without its links and emphasis marks, for JSON-LD text. */
+const plainText = (markdown) => markdown.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`]/g, "").trim();
+
+/**
+ * Fits the README (without the name heading) under the homepage's "About" heading: a heading that opens it is the
+ * person's tagline, so it becomes a bold line, and the other headings start at level three and never skip a level,
+ * as ora's no-JavaScript check asks. Returns the markdown and the tagline as plain text.
+ */
+export function tidyProfile(markdown) {
+    const lines = markdown.trim().split("\n");
+    const opening = /^#{1,6} +(.+)$/.exec(lines[0] ?? "");
+    const tagline = opening?.[1].trim();
+    if (tagline) lines[0] = `**${tagline}**`;
+    let previous = 2;
+    let fenced = false;
+    const tidied = lines.map((line) => {
+        if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+        const heading = !fenced && /^(#{1,6}) +(.+)$/.exec(line);
+        if (!heading) return line;
+        const level = Math.max(3, Math.min(heading[1].length, previous + 1));
+        previous = level;
+        return `${"#".repeat(level)} ${heading[2]}`;
+    });
+    return { markdown: `${tidied.join("\n").trim()}\n`, tagline: tagline && plainText(tagline) };
 }
 
 const escapeHtml = (text) =>
@@ -271,6 +329,8 @@ const INTRO =
 const FOR_AGENTS =
     "Every project here can be read without running JavaScript. The host's llms.txt links each project's own llms.txt, agents.md says where each project explains how an agent can use it, and the catalogs at /.well-known/ai-catalog.json and /.well-known/ard.json list every project's resources, including any Agent Skills, which are also indexed at /.well-known/agent-skills/index.json. AI search crawlers and agents acting for a person are welcome; robots.txt keeps each project's rules to its own path.";
 const DESCRIPTION = "Projects by VehpuS on GitHub Pages, each with its own page and files for AI agents.";
+const PERSON_DESCRIPTION = "Publishes the projects on vehpus.github.io.";
+const FREE = "Every project on vehpus.github.io is free to use, with no account, no payment and no paid tier.";
 
 /** A site's files for agents, as [label, href] pairs, for the homepage. */
 const agentLinks = ({ site, llms, agents, skill, catalog }) =>
@@ -284,27 +344,38 @@ const agentLinks = ({ site, llms, agents, skill, catalog }) =>
 /** The host's homepage (follow-up A.11): the projects, where agents start, and who runs it. */
 export function homepageHtml(listed, profile) {
     const name = profile?.name ?? OWNER.name;
+    const person = {
+        "@type": "Person",
+        "@id": `${HOST}/#person`,
+        name,
+        ...(name !== OWNER.name ? { alternateName: OWNER.name } : {}),
+        description: profile?.tagline ?? PERSON_DESCRIPTION,
+        url: `${HOST}/`,
+        image: OWNER.image,
+        sameAs: [OWNER.profile, ...(profile?.sameAs ?? [])],
+    };
     const jsonLd = {
         "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: "vehpus.github.io",
-        url: `${HOST}/`,
-        description: DESCRIPTION,
-        inLanguage: "en",
-        publisher: {
-            "@type": "Person",
-            name,
-            ...(name !== OWNER.name ? { alternateName: OWNER.name } : {}),
-            url: OWNER.profile,
-            image: OWNER.image,
-            sameAs: [OWNER.profile],
-        },
-        hasPart: listed.map(({ site, title, summary }) => ({
-            "@type": "WebPage",
-            name: title,
-            url: site.url,
-            ...(summary ? { description: summary } : {}),
-        })),
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "@id": `${HOST}/#website`,
+                name: "vehpus.github.io",
+                url: `${HOST}/`,
+                description: DESCRIPTION,
+                inLanguage: "en",
+                publisher: { "@id": person["@id"] },
+                // Every project here is free; the pricing page says so in words.
+                offers: { "@type": "Offer", price: "0", priceCurrency: "USD", url: `${HOST}/pricing`, description: FREE },
+                hasPart: listed.map(({ site, title, summary }) => ({
+                    "@type": "WebPage",
+                    name: title,
+                    url: site.url,
+                    ...(summary ? { description: summary } : {}),
+                })),
+            },
+            person,
+        ],
     };
     // With the profile, the README already introduces the projects to people, so the page lists only what each site
     // offers agents; without it, a plain list of the projects stands in.
@@ -354,8 +425,9 @@ ${agentSites}
             </section>
         </main>
         <footer>
-            <p>More on <a href="${OWNER.profile}">GitHub</a>.</p>
+            <p><a href="/contact">Contact</a> · <a href="/privacy">Privacy</a> · <a href="/pricing">Pricing</a> · More on <a href="${OWNER.profile}">GitHub</a>.</p>
         </footer>
+        <script type="module">${webmcpScript(listed)}</script>
     </body>
 </html>
 `;
@@ -388,9 +460,143 @@ export function homepageMarkdown(listed, profile) {
             return `- [${entry.title}](${entry.site.url})${links ? `: ${links}` : ""}`;
         }),
         "",
-        `More on [GitHub](${OWNER.profile}).`,
+        `[Contact](${HOST}/contact.md) · [Privacy](${HOST}/privacy.md) · [Pricing](${HOST}/pricing.md) · More on [GitHub](${OWNER.profile}).`,
         "",
     ].join("\n");
+}
+
+/**
+ * The homepage's one WebMCP tool, `list_projects` (read-only): the projects and their files for agents, so a browser
+ * agent on the homepage finds them without parsing the page. Registers only where the browser offers WebMCP.
+ */
+export function webmcpScript(listed) {
+    const projects = listed.map((entry) => ({
+        name: entry.title,
+        url: entry.site.url,
+        ...(entry.summary ? { summary: entry.summary } : {}),
+        agent_files: Object.fromEntries(agentLinks(entry).map(([label, href]) => [label, href])),
+    }));
+    const tool = {
+        name: "list_projects",
+        description:
+            "Lists the projects published on vehpus.github.io, each with its page and the files it offers AI agents (llms.txt, agents.md, an Agent Skill, its catalog). Use to find a project or where to start using one.",
+        inputSchema: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+    };
+    const data = JSON.stringify({ tool, projects }).replace(/</g, "\\u003c");
+    return `
+            const { tool, projects } = ${data};
+            const modelContext = document.modelContext ?? navigator.modelContext;
+            if (modelContext?.registerTool) {
+                Promise.resolve()
+                    .then(() => modelContext.registerTool({ ...tool, execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ projects }) }] }) }))
+                    .catch((error) => console.warn("list_projects was not registered", error));
+            }
+        `;
+}
+
+/** Inline markdown (links and **bold**) to HTML, for the host's own short pages. */
+const inlineHtml = (text) =>
+    escapeHtml(text)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => `<a href="${href}">${label}</a>`);
+
+/** A short markdown page (headings, paragraphs, "- " lists) as HTML. */
+export function pageHtml({ title, description, path, markdown }) {
+    const body = markdown
+        .trim()
+        .split(/\n{2,}/)
+        .map((block) => {
+            const heading = /^(#{1,3}) (.+)$/.exec(block);
+            if (heading) return `            <h${heading[1].length}>${inlineHtml(heading[2])}</h${heading[1].length}>`;
+            if (block.startsWith("- ")) {
+                const items = block.split(/\n(?=- )/).map((item) => `                <li>${inlineHtml(item.slice(2).replace(/\n/g, " "))}</li>`);
+                return `            <ul>\n${items.join("\n")}\n            </ul>`;
+            }
+            return `            <p>${inlineHtml(block.replace(/\n/g, " "))}</p>`;
+        })
+        .join("\n");
+    return `<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>${escapeHtml(title)}: vehpus.github.io</title>
+        <meta name="description" content="${escapeHtml(description)}">
+        <link rel="canonical" href="${HOST}/${path}">
+        <link rel="alternate" type="text/markdown" href="/${path}.md">
+        <style>
+            :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.6; }
+            body { max-width: 40rem; margin: 0 auto; padding: max(1.5rem, env(safe-area-inset-top)) 1.25rem 3rem; }
+            a { color: LinkText; }
+        </style>
+    </head>
+    <body>
+        <main>
+${body}
+        </main>
+        <footer>
+            <p><a href="/">vehpus.github.io</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a> · <a href="/pricing">Pricing</a></p>
+        </footer>
+    </body>
+</html>
+`;
+}
+
+/** The host's contact, privacy and pricing pages, in markdown, from the projects listed and the profile. */
+export function hostPages(listed, profile) {
+    const projects = listed.map(({ site, title }) => `- [${title}](${site.url})`).join("\n");
+    const linkedin = profile?.sameAs?.[0];
+    return {
+        contact: {
+            title: "Contact",
+            description: "How to reach VehpuS, who publishes the projects on vehpus.github.io.",
+            markdown: `# Contact
+
+The projects on vehpus.github.io are published by ${OWNER.name}${profile?.name && profile.name !== OWNER.name ? ` (${profile.name})` : ""}. There is no contact form and no support desk; these are the ways to get in touch.
+
+- **GitHub:** [github.com/VehpuS](${OWNER.profile}), where every project's source code lives.${linkedin ? `\n- **LinkedIn:** [${linkedin.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, "")}](${linkedin}).` : ""}
+- **A problem or idea for a project:** open an issue in that project's GitHub repository, linked from the project's own page. That is the quickest way to get an answer, and others can see it too.
+
+The projects:
+
+${projects}
+
+Agents acting for a person can read [llms.txt](${HOST}/llms.txt) and [agents.md](${HOST}/agents.md) for how each project can be used.`,
+        },
+        privacy: {
+            title: "Privacy",
+            description: "What vehpus.github.io collects (nothing) and who else may see your visit.",
+            markdown: `# Privacy
+
+vehpus.github.io is a set of static pages served by GitHub Pages. This page covers the host's own pages (the homepage, this page, the contact and pricing pages); each project says on its own page what it does with your data.
+
+- **What is collected:** nothing. These pages have no accounts, no forms, no cookies and no analytics, and no server behind them other than GitHub Pages.
+- **What your browser fetches:** the pages themselves, and the pictures in the profile on the homepage, which GitHub serves from github.com.
+- **Agents:** the homepage offers browser agents one read-only tool, list_projects, which runs in your browser and sends nothing anywhere.
+- **Who else sees anything:** GitHub Pages serves the site and keeps its own server logs, such as visitors' IP addresses, under [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- **Questions:** see [Contact](${HOST}/contact).
+
+The projects, each with its own notes:
+
+${projects}`,
+        },
+        pricing: {
+            title: "Pricing",
+            description: FREE,
+            markdown: `# Pricing
+
+${FREE} The projects are open source; each repository on GitHub says under which licence.
+
+- **People:** use any project in your browser for free. Nothing needs an account or a payment method.
+- **AI agents:** read the pages, the llms.txt and agents.md files, the catalogs and the Agent Skills for free. There is no API key, no rate plan and no paid tier.
+- **Limits:** none set by the site. GitHub Pages, which serves the site, has its own fair-use limits for very heavy traffic.
+
+The projects:
+
+${projects}`,
+        },
+    };
 }
 
 /** A fetch that fetches `https://vehpus.github.io/…` from `origin` instead. */
