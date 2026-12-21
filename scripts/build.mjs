@@ -5,6 +5,7 @@
 //   robots.txt                            every site's block, joined
 //   .well-known/ai-catalog.json, ard.json one nested catalog entry per site (ARD v1.0)
 //   .well-known/agent-skills/index.json   every site's skill entry, with its digest checked (discovery schema 0.2.0)
+//   llms.txt, agents.md                   link each site's own llms.txt and agents.md, when it has them
 //   .well-known/poppy.json                copied from static/
 //
 // Each site serves its pieces at <site>agent-root/: robots.txt, ai-catalog-entry.json and, if it has a skill,
@@ -21,6 +22,7 @@ import { fileURLToPath } from "node:url";
 /** The Agent Skills discovery index version the root index follows (entries carry type, url and digest). */
 const SKILLS_INDEX_SCHEMA = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
+const HOST = "https://vehpus.github.io";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Crawler names in a block, lower case, with `*` for the any-crawler group. */
@@ -87,6 +89,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
     const blocks = [];
     const catalogEntries = [];
     const skills = [];
+    const listed = [];
 
     const get = async (url, optional = false) => {
         const response = await fetchImpl(url);
@@ -148,6 +151,22 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             }
             skills.push(skill);
         }
+
+        // The site's own llms.txt and agents.md, when it has them, for the root llms.txt and agents.md (follow-up A.12).
+        const llms = await get(`${site.url}llms.txt`, true);
+        let title = site.name;
+        let summary;
+        if (llms !== undefined) {
+            const heading = /^# (.+)$/m.exec(llms);
+            if (!llms.startsWith("# ") || !heading) {
+                problems.push(`${site.name}: its llms.txt should start with a "# " heading`);
+            } else {
+                title = heading[1].trim();
+                summary = /^> (.+)$/m.exec(llms)?.[1].trim();
+            }
+        }
+        const agents = (await fetchImpl(`${site.url}agents.md`)).ok;
+        listed.push({ site, title, summary, llms: llms !== undefined, agents, catalog: entry?.url });
     }
 
     const robots = [
@@ -158,6 +177,39 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
     ].join("\n");
     const catalog = `${JSON.stringify({ specVersion: "1.0", entries: catalogEntries }, null, 4)}\n`;
 
+    const llmsTxt = [
+        "# vehpus.github.io",
+        "",
+        "> Projects that VehpuS publishes on GitHub Pages under vehpus.github.io. Each site has its own path, its own",
+        "> llms.txt and its own agent catalog; this file links them.",
+        "",
+        "## Sites",
+        "",
+        ...listed.map(({ site, title, summary, llms, catalog }) => {
+            const link = llms ? `${site.url}llms.txt` : (catalog ?? site.url);
+            return `- [${title}](${link})${summary ? `: ${summary}` : ""}`;
+        }),
+        "",
+        "## For agents",
+        "",
+        `- [AI catalog](${HOST}/.well-known/ai-catalog.json): every site's agent catalog, nested (the same file is at /.well-known/ard.json).`,
+        `- [Agent Skills index](${HOST}/.well-known/agent-skills/index.json): the skills the sites publish, with digests.`,
+        `- [For agents](${HOST}/agents.md): where each site explains how an agent can use it.`,
+        "",
+    ].join("\n");
+    const agentsMd = [
+        "# For agents on vehpus.github.io",
+        "",
+        "Each site on this host explains for itself how an AI agent can use it. Start from the site's own page:",
+        "",
+        ...listed.map(({ site, title, agents, llms }) =>
+            `- [${title}](${agents ? `${site.url}agents.md` : llms ? `${site.url}llms.txt` : site.url})`
+        ),
+        "",
+        `The host's catalogs list every site's resources: [${HOST}/.well-known/ai-catalog.json](${HOST}/.well-known/ai-catalog.json).`,
+        "",
+    ].join("\n");
+
     return {
         problems,
         warnings: [...notYet, ...crawlerWarnings(blocks)],
@@ -165,12 +217,12 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             "robots.txt": robots,
             ".well-known/ai-catalog.json": catalog,
             ".well-known/ard.json": catalog,
+            "llms.txt": llmsTxt,
+            "agents.md": agentsMd,
             ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
         },
     };
 }
-
-const HOST = "https://vehpus.github.io";
 
 /** A fetch that fetches `https://vehpus.github.io/…` from `origin` instead. */
 export const fetchVia = (origin, fetchImpl = fetch) => (url, init) =>

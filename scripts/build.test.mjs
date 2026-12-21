@@ -19,6 +19,7 @@ const ENTRY = {
     url: "https://vehpus.github.io/singing-synthesis/ai-catalog.json",
 };
 const SKILL_URL = "https://vehpus.github.io/singing-synthesis/skills/singing-synthesis/1.0.0/SKILL.md";
+const LLMS = "# MusicXML Singer\n\n> Turn a MusicXML choir score into one synthesized voice per part.\n\nMore text.\n";
 const digest = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
 const fixtures = (overrides = {}) => ({
@@ -26,6 +27,8 @@ const fixtures = (overrides = {}) => ({
     [`${PARTS}ai-catalog-entry.json`]: JSON.stringify(ENTRY),
     [`${PARTS}agent-skills-entry.json`]: JSON.stringify({ name: "singing-synthesis", type: "skill-md", url: SKILL_URL, digest: digest(SKILL) }),
     [SKILL_URL]: SKILL,
+    [`${SITE.url}llms.txt`]: LLMS,
+    [`${SITE.url}agents.md`]: "# For agents\n",
     ...overrides,
 });
 const serve = (files) => async (url) =>
@@ -43,6 +46,36 @@ describe("buildRoot", () => {
         const index = JSON.parse(files[".well-known/agent-skills/index.json"]);
         assert.equal(index.$schema, "https://schemas.agentskills.io/discovery/0.2.0/schema.json");
         assert.equal(index.skills[0].url, SKILL_URL);
+    });
+
+    it("writes a root llms.txt and agents.md that link each site's own, named from its llms.txt", async () => {
+        const { problems, files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures()) });
+        assert.deepEqual(problems, []);
+        const llms = files["llms.txt"];
+        assert.match(llms, /^# vehpus\.github\.io\n\n> /);
+        assert.match(
+            llms,
+            /- \[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/llms\.txt\): Turn a MusicXML choir score into one synthesized voice per part\./
+        );
+        assert.match(llms, /\(https:\/\/vehpus\.github\.io\/\.well-known\/ai-catalog\.json\)/);
+        assert.ok(llms.length >= 100);
+        const agents = files["agents.md"];
+        assert.match(agents, /^# For agents on vehpus\.github\.io\n/);
+        assert.match(agents, /\[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/agents\.md\)/);
+    });
+
+    it("lists a site without an llms.txt or agents.md by its catalog link only, and refuses an llms.txt with no heading", async () => {
+        const bare = fixtures();
+        delete bare[`${SITE.url}llms.txt`];
+        delete bare[`${SITE.url}agents.md`];
+        const { problems, files } = await buildRoot({ sites: [SITE], fetchImpl: serve(bare) });
+        assert.deepEqual(problems, []);
+        assert.doesNotMatch(files["llms.txt"], /singing-synthesis\/llms\.txt/);
+        assert.doesNotMatch(files["agents.md"], /singing-synthesis\/agents\.md/);
+        assert.match(files["llms.txt"], /singing-synthesis\/ai-catalog\.json/);
+
+        const result = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}llms.txt`]: "no heading" })) });
+        assert.match(result.problems.join("\n"), /llms\.txt should start with a "# " heading/);
     });
 
     it("leaves out the skills index entry of a site without a skill", async () => {
