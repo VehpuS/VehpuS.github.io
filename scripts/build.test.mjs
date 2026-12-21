@@ -128,6 +128,12 @@ describe("buildRoot", () => {
         assert.match(built["index.md"], /^# Ada Example\n/);
         assert.match(built["index.md"], /##### Engineer\n\n- Likes music/);
         assert.doesNotMatch(built["index.md"], /hidden idea/);
+        // The README introduces the projects to people, so the page lists only what each site offers agents.
+        assert.doesNotMatch(html, /<h2[^>]*>Projects<\/h2>/);
+        assert.match(html, /<h3>What each site offers agents<\/h3>/);
+        assert.match(html, /MusicXML Singer<\/a>: <a href="https:\/\/vehpus\.github\.io\/singing-synthesis\/llms\.txt">llms\.txt<\/a>/);
+        assert.doesNotMatch(built["index.md"], /^## Projects$/m);
+        assert.match(built["index.md"], /^- \[MusicXML Singer\]\(https:\/\/vehpus\.github\.io\/singing-synthesis\/\): \[llms\.txt\]/m);
     });
 
     it("builds the homepage without the profile, with a warning, when GitHub doesn't answer", async () => {
@@ -137,6 +143,9 @@ describe("buildRoot", () => {
         assert.deepEqual(problems, []);
         assert.match(warnings.join("\n"), /profile README/);
         assert.match(files["index.html"], /<h1>VehpuS<\/h1>/);
+        // With no README to introduce them, the page lists the projects for people too.
+        assert.match(files["index.html"], /<h2 id="projects">Projects<\/h2>/);
+        assert.match(files["index.md"], /^## Projects$/m);
     });
 
     it("escapes a site's title and summary in the homepage", async () => {

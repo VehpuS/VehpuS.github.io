@@ -173,7 +173,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             }
         }
         const agents = (await fetchImpl(`${site.url}agents.md`)).ok;
-        listed.push({ site, title, summary, llms: llms !== undefined, agents, catalog: entry?.url });
+        listed.push({ site, title, summary, llms: llms !== undefined, agents, catalog: entry?.url, skill: skill?.url });
     }
 
     const robots = [
@@ -272,6 +272,15 @@ const FOR_AGENTS =
     "Every project here can be read without running JavaScript. The host's llms.txt links each project's own llms.txt, agents.md says where each project explains how an agent can use it, and the catalogs at /.well-known/ai-catalog.json and /.well-known/ard.json list every project's resources, including any Agent Skills, which are also indexed at /.well-known/agent-skills/index.json. AI search crawlers and agents acting for a person are welcome; robots.txt keeps each project's rules to its own path.";
 const DESCRIPTION = "Projects by VehpuS on GitHub Pages, each with its own page and files for AI agents.";
 
+/** A site's files for agents, as [label, href] pairs, for the homepage. */
+const agentLinks = ({ site, llms, agents, skill, catalog }) =>
+    [
+        llms && ["llms.txt", `${site.url}llms.txt`],
+        agents && ["agents.md", `${site.url}agents.md`],
+        skill && ["Agent Skill", skill],
+        catalog && ["catalog", catalog],
+    ].filter(Boolean);
+
 /** The host's homepage (follow-up A.11): the projects, where agents start, and who runs it. */
 export function homepageHtml(listed, profile) {
     const name = profile?.name ?? OWNER.name;
@@ -297,13 +306,16 @@ export function homepageHtml(listed, profile) {
             ...(summary ? { description: summary } : {}),
         })),
     };
-    const projects = listed
-        .map(({ site, title, summary, llms, agents }) => {
-            const extras = [llms && `<a href="${site.url}llms.txt">llms.txt</a>`, agents && `<a href="${site.url}agents.md">for agents</a>`]
-                .filter(Boolean)
-                .join(" · ");
-            return `            <li><a href="${site.url}">${escapeHtml(title)}</a>${summary ? `: ${escapeHtml(summary)}` : ""}${extras ? ` <small>(${extras})</small>` : ""}</li>`;
+    // With the profile, the README already introduces the projects to people, so the page lists only what each site
+    // offers agents; without it, a plain list of the projects stands in.
+    const agentSites = listed
+        .map((entry) => {
+            const links = agentLinks(entry).map(([label, href]) => `<a href="${href}">${label}</a>`).join(" · ");
+            return `                <li><a href="${entry.site.url}">${escapeHtml(entry.title)}</a>${links ? `: ${links}` : ""}</li>`;
         })
+        .join("\n");
+    const projects = listed
+        .map(({ site, title, summary }) => `                <li><a href="${site.url}">${escapeHtml(title)}</a>${summary ? `: ${escapeHtml(summary)}` : ""}</li>`)
         .join("\n");
     return `<!doctype html>
 <html lang="en">
@@ -332,13 +344,14 @@ export function homepageHtml(listed, profile) {
     <body>
         <main>
             <h1>${escapeHtml(name)}</h1>
-${profile ? `            <section aria-labelledby="about">\n                <h2 id="about">About</h2>\n${profile.html}\n                <p><small>From the <a href="${OWNER.profile}">GitHub profile</a>.</small></p>\n            </section>\n` : ""}            <h2>Projects</h2>
-            <p>${escapeHtml(INTRO)}</p>
-            <ul>
-${projects}
-            </ul>
-            <h2>For AI agents</h2>
-            <p>${escapeHtml(FOR_AGENTS)} Start from <a href="/llms.txt">llms.txt</a> or <a href="/agents.md">agents.md</a>.</p>
+${profile ? `            <section aria-labelledby="about">\n                <h2 id="about">About</h2>\n${profile.html}\n                <p><small>From the <a href="${OWNER.profile}">GitHub profile</a>.</small></p>\n            </section>\n` : ""}${profile ? "" : `            <section aria-labelledby="projects">\n                <h2 id="projects">Projects</h2>\n                <p>${escapeHtml(INTRO)}</p>\n                <ul>\n${projects}\n                </ul>\n            </section>\n`}            <section aria-labelledby="for-agents">
+                <h2 id="for-agents">For AI agents</h2>
+                <p>${escapeHtml(FOR_AGENTS)} Start from <a href="/llms.txt">llms.txt</a> or <a href="/agents.md">agents.md</a>.</p>
+                <h3>What each site offers agents</h3>
+                <ul>
+${agentSites}
+                </ul>
+            </section>
         </main>
         <footer>
             <p>More on <a href="${OWNER.profile}">GitHub</a>.</p>
@@ -354,15 +367,26 @@ export function homepageMarkdown(listed, profile) {
         `# ${profile?.name ?? OWNER.name}`,
         "",
         ...(profile ? ["## About", "", profile.markdown.trim(), ""] : []),
-        "## Projects",
-        "",
-        INTRO,
-        "",
-        ...listed.map(({ site, title, summary }) => `- [${title}](${site.url})${summary ? `: ${summary}` : ""}`),
-        "",
+        ...(profile
+            ? []
+            : [
+                  "## Projects",
+                  "",
+                  INTRO,
+                  "",
+                  ...listed.map(({ site, title, summary }) => `- [${title}](${site.url})${summary ? `: ${summary}` : ""}`),
+                  "",
+              ]),
         "## For AI agents",
         "",
         `${FOR_AGENTS} Start from [llms.txt](${HOST}/llms.txt) or [agents.md](${HOST}/agents.md).`,
+        "",
+        "### What each site offers agents",
+        "",
+        ...listed.map((entry) => {
+            const links = agentLinks(entry).map(([label, href]) => `[${label}](${href})`).join(" · ");
+            return `- [${entry.title}](${entry.site.url})${links ? `: ${links}` : ""}`;
+        }),
         "",
         `More on [GitHub](${OWNER.profile}).`,
         "",
