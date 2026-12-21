@@ -1,0 +1,100 @@
+# Builds the host's root files from each site's pieces, checks them, deploys them to GitHub Pages, and checks every
+# site's discovery trail again on the live host.
+name: Build and deploy the root files
+
+on:
+    push:
+        branches: ["main"]
+    pull_request:
+    # A site asks for a rebuild after it deploys new pieces (its ROOT_SITE_DISPATCH_TOKEN secret).
+    repository_dispatch:
+        types: [site-updated]
+    # Daily, so a site that couldn't ask still gets its pieces picked up.
+    schedule:
+        - cron: "17 4 * * *"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+    pages: write
+    id-token: write
+
+concurrency:
+    group: "pages"
+    cancel-in-progress: false
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+            - name: Test the build script
+              run: npm test
+            - name: Build the root files from the live sites' pieces
+              # Fails when a site's block reaches outside its own path, a piece is missing or a skill's digest is stale.
+              run: npm run build
+            - name: Fetch the discovery check at its pinned commit
+              id: check
+              run: |
+                  commit=$(jq -r .commit discovery-check.json)
+                  if [ "$commit" = "PENDING" ]; then
+                    echo "::warning::discovery-check.json has no pinned commit yet; skipping the discovery check"
+                    echo "pinned=false" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                  mkdir -p .check
+                  curl --fail --silent --show-error -o .check/check-discovery.mjs \
+                    "https://raw.githubusercontent.com/$(jq -r .repository discovery-check.json)/$commit/$(jq -r .path discovery-check.json)"
+                  (cd .check && npm init -y > /dev/null && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
+                  echo "pinned=true" >> "$GITHUB_OUTPUT"
+            - name: Check every site's discovery trail through the new root files, before deploying
+              if: steps.check.outputs.pinned == 'true'
+              run: |
+                  node scripts/serve.mjs _site 4180 &
+                  for i in $(seq 1 20); do curl --silent --fail http://localhost:4180/robots.txt > /dev/null && break; sleep 0.5; done
+                  for site in $(jq -r '.sites[].url' sites.json); do
+                    node .check/check-discovery.mjs --site "$site" --origin http://localhost:4180
+                  done
+            - uses: actions/configure-pages@v5
+              if: github.event_name != 'pull_request'
+            - uses: actions/upload-pages-artifact@v3
+              if: github.event_name != 'pull_request'
+              with:
+                  path: _site
+
+    deploy:
+        if: github.event_name != 'pull_request'
+        needs: build
+        runs-on: ubuntu-latest
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - name: Deploy to GitHub Pages
+              id: deployment
+              uses: actions/deploy-pages@v4
+
+    check-live:
+        needs: deploy
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+            - name: Check every site's discovery trail on the live host
+              run: |
+                  commit=$(jq -r .commit discovery-check.json)
+                  if [ "$commit" = "PENDING" ]; then echo "::warning::no pinned discovery check yet"; exit 0; fi
+                  mkdir -p .check
+                  curl --fail --silent --show-error -o .check/check-discovery.mjs \
+                    "https://raw.githubusercontent.com/$(jq -r .repository discovery-check.json)/$commit/$(jq -r .path discovery-check.json)"
+                  (cd .check && npm init -y > /dev/null && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
+                  # GitHub Pages can take a minute to serve a new deployment everywhere.
+                  sleep 60
+                  for site in $(jq -r '.sites[].url' sites.json); do
+                    node .check/check-discovery.mjs --site "$site"
+                  done

@@ -1,0 +1,10 @@
+{
+    "name": "vehpus-github-io",
+    "private": true,
+    "description": "The root files of vehpus.github.io, joined from what each site under it publishes.",
+    "type": "module",
+    "scripts": {
+        "build": "node scripts/build.mjs _site",
+        "test": "node --test scripts/*.test.mjs"
+    }
+}
