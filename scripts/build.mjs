@@ -332,8 +332,8 @@ export function homepageHtml(listed, profile) {
     <body>
         <main>
             <h1>${escapeHtml(name)}</h1>
-${profile ? `            <section aria-labelledby="about">\n                <h2 id="about">About</h2>\n${profile.html}\n                <p><small>From the <a href="${OWNER.profile}">GitHub profile</a>.</small></p>\n            </section>\n` : ""}            <p>${escapeHtml(INTRO)}</p>
-            <h2>Projects</h2>
+${profile ? `            <section aria-labelledby="about">\n                <h2 id="about">About</h2>\n${profile.html}\n                <p><small>From the <a href="${OWNER.profile}">GitHub profile</a>.</small></p>\n            </section>\n` : ""}            <h2>Projects</h2>
+            <p>${escapeHtml(INTRO)}</p>
             <ul>
 ${projects}
             </ul>
@@ -354,9 +354,9 @@ export function homepageMarkdown(listed, profile) {
         `# ${profile?.name ?? OWNER.name}`,
         "",
         ...(profile ? ["## About", "", profile.markdown.trim(), ""] : []),
-        INTRO,
-        "",
         "## Projects",
+        "",
+        INTRO,
         "",
         ...listed.map(({ site, title, summary }) => `- [${title}](${site.url})${summary ? `: ${summary}` : ""}`),
         "",
