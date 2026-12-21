@@ -40,7 +40,9 @@ describe("buildRoot", () => {
         const catalog = JSON.parse(files[".well-known/ai-catalog.json"]);
         assert.deepEqual(catalog, { specVersion: "1.0", entries: [ENTRY] });
         assert.equal(files[".well-known/ard.json"], files[".well-known/ai-catalog.json"]);
-        assert.equal(JSON.parse(files[".well-known/agent-skills/index.json"]).skills[0].url, SKILL_URL);
+        const index = JSON.parse(files[".well-known/agent-skills/index.json"]);
+        assert.equal(index.$schema, "https://schemas.agentskills.io/discovery/0.2.0/schema.json");
+        assert.equal(index.skills[0].url, SKILL_URL);
     });
 
     it("leaves out the skills index entry of a site without a skill", async () => {
