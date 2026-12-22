@@ -11,6 +11,9 @@
 //   <site>.md                             each site's about.md (or llms.txt), at the address agents guess
 //   .well-known/poppy.json                copied from static/
 //
+// A repository without a site can have its Agent Skill served here too: sites.json's "skills" names each one and its
+// SKILL.md, which is copied to .well-known/agent-skills/<name>/SKILL.md and listed in the index.
+//
 // Each site serves its pieces at <site>agent-root/: robots.txt, ai-catalog-entry.json and, if it has a skill,
 // agent-skills-entry.json. A site owns its block; this repository only joins them and checks that each keeps to its
 // own path. Usage: node scripts/build.mjs [out dir, default _site] [--origin http://localhost:4173]
@@ -91,8 +94,19 @@ export function crawlerWarnings(blocks) {
 
 const sha256 = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
-/** Builds the root files. `fetchImpl` fetches a site's pieces (tests pass one that serves fixtures). */
-export async function buildRoot({ sites, fetchImpl = fetch }) {
+/** A SKILL.md's name and description, from its frontmatter; the description may be folded over indented lines (`>-`). */
+export function skillFrontmatter(text) {
+    const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
+    const name = /^name: *(.+)$/m.exec(frontmatter)?.[1].trim();
+    const description = /^description: *(?:>-?\n((?:[ \t]+.+(?:\n|$))+)|(.+)$)/m.exec(frontmatter);
+    return { name, description: (description?.[1] ?? description?.[2])?.trim().replace(/\s*\n\s*/g, " ") };
+}
+
+/**
+ * Builds the root files. `fetchImpl` fetches a site's pieces (tests pass one that serves fixtures). `hostedSkills` are
+ * the skills of repositories without a site, as { name, source }.
+ */
+export async function buildRoot({ sites, hostedSkills = [], fetchImpl = fetch }) {
     const problems = [];
     const notYet = [];
     const blocks = [];
@@ -190,6 +204,23 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
         });
     }
 
+    const skillFiles = {};
+    for (const { name, source } of hostedSkills) {
+        const text = await get(source, true);
+        if (text === undefined) {
+            notYet.push(`the skill ${name} isn't at ${source}; left out`);
+            continue;
+        }
+        const found = skillFrontmatter(text);
+        if (found.name !== name || !found.description) {
+            problems.push(`${source}: its frontmatter should have the name ${name} and a description`);
+            continue;
+        }
+        const path = `.well-known/agent-skills/${name}/SKILL.md`;
+        skillFiles[path] = text;
+        skills.push({ name, type: "skill-md", description: found.description, url: `${HOST}/${path}`, digest: sha256(text) });
+    }
+
     const robots = [
         "# robots.txt for vehpus.github.io. Each site's rules sit between its begin and end lines; the site publishes",
         "# them at <site>/agent-root/robots.txt and this file is rebuilt from them. Paths outside every block are allowed.",
@@ -262,6 +293,7 @@ export async function buildRoot({ sites, fetchImpl = fetch }) {
             ),
             "llms.txt": llmsTxt,
             "agents.md": agentsMd,
+            ...skillFiles,
             ".well-known/agent-skills/index.json": `${JSON.stringify({ $schema: SKILLS_INDEX_SCHEMA, skills }, null, 4)}\n`,
         },
     };
@@ -612,8 +644,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const at = args.indexOf("--origin");
     const origin = at >= 0 ? args.splice(at, 2)[1] : undefined;
     const out = resolve(args[0] ?? "_site");
-    const { sites } = JSON.parse(readFileSync(join(ROOT, "sites.json"), "utf8"));
-    const { problems, warnings, files } = await buildRoot({ sites, fetchImpl: fetchVia(origin) });
+    const { sites, skills } = JSON.parse(readFileSync(join(ROOT, "sites.json"), "utf8"));
+    const { problems, warnings, files } = await buildRoot({ sites, hostedSkills: skills, fetchImpl: fetchVia(origin) });
     for (const warning of warnings) console.warn(`::warning::${warning}`);
     if (problems.length) {
         console.error(`Not built: ${problems.length} problem(s):\n- ${problems.join("\n- ")}`);
