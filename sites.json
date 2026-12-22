@@ -4,5 +4,11 @@
             "name": "singing-synthesis",
             "url": "https://vehpus.github.io/singing-synthesis/"
         }
+    ],
+    "skills": [
+        {
+            "name": "suspend-tabs",
+            "source": "https://raw.githubusercontent.com/VehpuS/simple-cross-browser-suspender/main/skills/suspend-tabs/SKILL.md"
+        }
     ]
 }

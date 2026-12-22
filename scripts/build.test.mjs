@@ -176,6 +176,32 @@ describe("buildRoot", () => {
         assert.deepEqual(JSON.parse(result.files[".well-known/agent-skills/index.json"]).skills, []);
     });
 
+    it("serves and lists the skill of a repository without a site, and leaves it out while its file is missing", async () => {
+        const source = "https://raw.githubusercontent.com/VehpuS/example/main/skills/example/SKILL.md";
+        const text = "---\nname: example\ndescription: >-\n  Does one thing.\n  Use when asked.\nlicense: MIT\n---\n\n# Example\n";
+        const hostedSkills = [{ name: "example", source }];
+        const build = (overrides) => buildRoot({ sites: [SITE], hostedSkills, fetchImpl: serve(fixtures(overrides)) });
+
+        const { problems, files } = await build({ [source]: text });
+        assert.deepEqual(problems, []);
+        assert.equal(files[".well-known/agent-skills/example/SKILL.md"], text);
+        assert.deepEqual(JSON.parse(files[".well-known/agent-skills/index.json"]).skills[1], {
+            name: "example",
+            type: "skill-md",
+            description: "Does one thing. Use when asked.",
+            url: "https://vehpus.github.io/.well-known/agent-skills/example/SKILL.md",
+            digest: digest(text),
+        });
+
+        const missing = await build({});
+        assert.deepEqual(missing.problems, []);
+        assert.match(missing.warnings.join("\n"), /the skill example isn't at/);
+        assert.equal(JSON.parse(missing.files[".well-known/agent-skills/index.json"]).skills.length, 1);
+
+        const misnamed = await build({ [source]: text.replace("name: example", "name: other") });
+        assert.match(misnamed.problems.join("\n"), /should have the name example/);
+    });
+
     it("leaves out, with a warning, a site that serves none of its pieces yet", async () => {
         const profile = fixtures();
         const onlyProfile = { [PROFILE_README]: profile[PROFILE_README], ["https://api.github.com/markdown"]: profile["https://api.github.com/markdown"] };
