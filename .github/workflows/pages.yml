@@ -61,9 +61,7 @@ jobs:
               run: |
                   node scripts/serve.mjs _site 4180 &
                   for i in $(seq 1 20); do curl --silent --fail http://localhost:4180/robots.txt > /dev/null && break; sleep 0.5; done
-                  for site in $(jq -r '.sites[].url' sites.json); do
-                    node .check/check-discovery.mjs --site "$site" --origin http://localhost:4180
-                  done
+                  node scripts/check-sites.mjs .check/check-discovery.mjs --origin http://localhost:4180
             - uses: actions/configure-pages@v5
               if: github.event_name != 'pull_request'
             - uses: actions/upload-pages-artifact@v3
@@ -101,6 +99,4 @@ jobs:
                   (cd .check && echo '{"name": "discovery-check", "private": true}' > package.json && npm install --no-audit --no-fund "robots-parser@$(jq -r .robotsParser ../discovery-check.json)")
                   # GitHub Pages can take a minute to serve a new deployment everywhere.
                   sleep 60
-                  for site in $(jq -r '.sites[].url' sites.json); do
-                    node .check/check-discovery.mjs --site "$site"
-                  done
+                  node scripts/check-sites.mjs .check/check-discovery.mjs

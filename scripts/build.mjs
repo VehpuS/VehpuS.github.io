@@ -253,7 +253,7 @@ export async function buildRoot({ sites, hostedSkills = [], fetchImpl = fetch })
         "",
         "## This host",
         "",
-        `- [Pricing](${HOST}/pricing.md): every project here is free, with no account or API key.`,
+        `- [Pricing](${HOST}/pricing.md): every project here is free, with no ${accountNotes(listed).length ? "" : "account or "}API key.${accountNotes(listed).map((note) => ` ${note}`).join("")}`,
         `- [Privacy](${HOST}/privacy.md): the host's pages collect nothing.`,
         `- [Contact](${HOST}/contact.md): GitHub, and each project's issues.`,
         "",
@@ -363,6 +363,17 @@ const FOR_AGENTS =
 const DESCRIPTION = "Projects by VehpuS on GitHub Pages, each with its own page and files for AI agents.";
 const PERSON_DESCRIPTION = "Publishes the projects on vehpus.github.io.";
 const FREE = "Every project on vehpus.github.io is free to use, with no account, no payment and no paid tier.";
+const FREE_BUT_ACCOUNTS = "Every project on vehpus.github.io is free to use, with no payment and no paid tier.";
+
+/** What each project that needs an account needs it for (`account` in sites.json), as sentences. */
+const accountNotes = (listed) =>
+    listed.filter(({ site }) => site.account).map(({ site, title }) => `${title} ${site.account}.`);
+
+/** That the projects are free, and which of them need an account. */
+const freeText = (listed) => {
+    const notes = accountNotes(listed);
+    return notes.length ? `${FREE_BUT_ACCOUNTS} ${notes.join(" ")}` : FREE;
+};
 
 /** A site's files for agents, as [label, href] pairs, for the homepage. */
 const agentLinks = ({ site, llms, agents, skill, catalog }) =>
@@ -398,7 +409,7 @@ export function homepageHtml(listed, profile) {
                 inLanguage: "en",
                 publisher: { "@id": person["@id"] },
                 // Every project here is free; the pricing page says so in words.
-                offers: { "@type": "Offer", price: "0", priceCurrency: "USD", url: `${HOST}/pricing`, description: FREE },
+                offers: { "@type": "Offer", price: "0", priceCurrency: "USD", url: `${HOST}/pricing`, description: freeText(listed) },
                 hasPart: listed.map(({ site, title, summary }) => ({
                     "@type": "WebPage",
                     name: title,
@@ -619,12 +630,12 @@ ${projects}`,
         },
         pricing: {
             title: "Pricing",
-            description: FREE,
+            description: freeText(listed),
             markdown: `# Pricing
 
-${FREE} The projects are open source; each repository on GitHub says under which licence.
+${freeText(listed)} The projects are open source; each repository on GitHub says under which licence.
 
-- **People:** use any project in your browser for free. Nothing needs an account or a payment method.
+- **People:** use any project in your browser for free. ${accountNotes(listed).length ? "Nothing needs a payment method." : "Nothing needs an account or a payment method."}
 - **AI agents:** read the pages, the llms.txt and agents.md files, the catalogs and the Agent Skills for free. There is no API key, no rate plan and no paid tier.
 - **Limits:** none set by the site. GitHub Pages, which serves the site, has its own fair-use limits for very heavy traffic.
 

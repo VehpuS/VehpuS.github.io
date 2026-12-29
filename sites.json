@@ -3,6 +3,22 @@
         {
             "name": "singing-synthesis",
             "url": "https://vehpus.github.io/singing-synthesis/"
+        },
+        {
+            "name": "choir-lms",
+            "url": "https://vehpus.github.io/choir-lms/",
+            "account": "needs a Google account to play audio from Google Drive, which is invite-only for now",
+            "closedTo": [
+                "GPTBot",
+                "ClaudeBot",
+                "Google-Extended",
+                "Applebot-Extended",
+                "CCBot",
+                "meta-externalagent",
+                "Amazonbot",
+                "Bytespider"
+            ],
+            "skill": false
         }
     ],
     "skills": [

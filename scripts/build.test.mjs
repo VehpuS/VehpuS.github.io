@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 
+import { checkOptions } from "./check-sites.mjs";
 import { PROFILE_README, buildRoot, checkRobotsBlock, crawlerWarnings, tidyProfile } from "./build.mjs";
 
 const SITE = { name: "singing-synthesis", url: "https://vehpus.github.io/singing-synthesis/" };
@@ -291,6 +292,17 @@ describe("crawlerWarnings", () => {
         assert.match(files["llms.txt"], /\[Pricing\]\(https:\/\/vehpus\.github\.io\/pricing\.md\)/);
     });
 
+    it("says which site needs an account, wherever it says the projects are free", async () => {
+        const site = { ...SITE, account: "needs a Google account, and is invite-only for now" };
+        const { problems, files } = await buildRoot({ sites: [site], fetchImpl: serve(fixtures()) });
+        assert.deepEqual(problems, []);
+        const note = "MusicXML Singer needs a Google account, and is invite-only for now.";
+        for (const file of ["llms.txt", "pricing.md", "pricing.html", "index.html"]) {
+            assert.ok(files[file].includes(note), `${file} doesn't say it`);
+            assert.doesNotMatch(files[file], /no account|needs an account/, file);
+        }
+    });
+
     it("serves each site's about.md at /<site>.md", async () => {
         const about = "# About MusicXML Singer\n\nSings scores.\n";
         const { files } = await buildRoot({ sites: [SITE], fetchImpl: serve(fixtures({ [`${SITE.url}about.md`]: about })) });
@@ -313,5 +325,17 @@ describe("crawlerWarnings", () => {
         assert.equal(projects[0].agent_files["llms.txt"], "https://vehpus.github.io/singing-synthesis/llms.txt");
         // Nothing registers, and nothing throws, in a browser without WebMCP.
         await new Function("document", "navigator", "console", `return (async () => {${script}})()`)({}, {}, console);
+    });
+});
+
+describe("checkOptions", () => {
+    it("asks for a skill and open crawlers unless the site says otherwise", () => {
+        assert.deepEqual(checkOptions(SITE), { site: SITE.url, origin: undefined, closedTo: [], hasSkill: true });
+        assert.deepEqual(checkOptions({ ...SITE, closedTo: ["GPTBot"], skill: false }, "http://localhost:4180"), {
+            site: SITE.url,
+            origin: "http://localhost:4180",
+            closedTo: ["GPTBot"],
+            hasSkill: false,
+        });
     });
 });
