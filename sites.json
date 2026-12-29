@@ -17,8 +17,7 @@
                 "meta-externalagent",
                 "Amazonbot",
                 "Bytespider"
-            ],
-            "skill": false
+            ]
         }
     ],
     "skills": [
