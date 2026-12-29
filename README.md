@@ -24,8 +24,12 @@ block whose rules or sitemap reach outside the site's own path, or that sets hos
 It warns when one site names a crawler that another site covers only through `User-agent: *`, since a crawler that is
 named somewhere ignores every `*` group.
 
-To add a site, add it to `sites.json` and have it serve the pieces at `<site>/agent-root/`. To serve only an Agent Skill, from a
-repository without a site, add its name and raw `SKILL.md` address to `skills` in `sites.json`.
+To add a site, add it to `sites.json` and have it serve the pieces at `<site>/agent-root/`. Say in `sites.json` what sets
+it apart: `account` when it needs one (a phrase that follows its name, used wherever the host says its projects are
+free), `closedTo` for the crawlers its robots block keeps out, and `"skill": false` while it has no Agent Skill.
+
+To serve only an Agent Skill, from a repository without a site, add its name and raw `SKILL.md` address to `skills` in
+`sites.json`.
 
 ## When it rebuilds
 
